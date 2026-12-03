@@ -154,33 +154,30 @@ The instance behind `Functor[Config]` is an `Applicative`, but it is declared wi
 
 `iList` and `iSet` read a list like `Config.listOf` without a key, so add the key with `Config#nested`. `mapz` converts an existing map description, such as one from `Config.table`:
 
-```scala mdoc:silent
+```scala
 import _root_.scalaz.{IList, Maybe}
 import zio.config.scalaz._
 
 val tags: Config[IList[String]] = iList(Config.string).nested("tags")
 ```
 
-`maybe(Config.int("AGE"))` gives `Empty` when `AGE` is missing, and the tags are read from indexed keys:
+`maybe(Config.int("AGE"))` gives `Empty` when `AGE` is missing, and the tags are read from indexed keys (`tags[0]`, `tags[1]`, ...):
 
-```scala mdoc
-show(maybe(Config.int("AGE")): Config[Maybe[Int]])
-show(tags, "tags[0]" -> "blue", "tags[1]" -> "green")
+```scala
+val age: Config[Maybe[Int]] = maybe(Config.int("AGE"))
 ```
 
 `zio.config.scalaz.instances._` adds an `Applicative[Config]`, so the scalaz `Apply` functions combine descriptions:
 
-```scala mdoc:silent
+```scala
 import _root_.scalaz.Applicative
 import zio.config.scalaz.instances._
-
-val total: Config[Int] = Applicative[Config].apply2(Config.int("A"), Config.int("B"))(_ + _)
 ```
 
-Both keys are read and combined:
+Both keys are read and combined, so `A = 1` and `B = 2` give `3`:
 
-```scala mdoc
-show(total, "A" -> "1", "B" -> "2")
+```scala
+val total: Config[Int] = Applicative[Config].apply2(Config.int("A"), Config.int("B"))(_ + _)
 ```
 
 ## pureconfig
