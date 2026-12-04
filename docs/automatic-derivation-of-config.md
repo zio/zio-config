@@ -257,6 +257,38 @@ Derivation needs a `DeriveConfig` instance for every field type. Built-in types 
 
 The [DeriveConfig reference](./derive-config.md) lists the built-in instances and the methods for [writing an instance](./derive-config.md#writing-an-instance). [How to read a custom type](./how-to-read-a-custom-type.md) walks through a complete example.
 
+### Maps with non-String keys
+
+By default, `Map[String, V]` is supported out of the box. For maps with non-String key types like `UUID`, `Int`, or custom wrapper types, you need a `ConfigKeyDecoder` instance for the key type.
+
+Built-in `ConfigKeyDecoder` instances are provided for `String`, `UUID`, `Int`, and `Long`:
+
+```scala
+import zio.config.magnolia._
+
+case class MyConfig(entries: Map[UUID, String])
+
+// Works out of the box — UUID has a built-in ConfigKeyDecoder
+deriveConfig[MyConfig]
+```
+
+For custom key types, provide a `ConfigKeyDecoder` instance:
+
+```scala
+import zio.config.magnolia._
+
+case class EntryId(value: String)
+
+object EntryId {
+  implicit val keyDecoder: ConfigKeyDecoder[EntryId] =
+    (key: String) => Right(EntryId(key))
+}
+
+case class MyConfig(entries: Map[EntryId, String])
+
+deriveConfig[MyConfig]
+```
+
 ## Scala 3
 
 On Scala 3, `deriveConfig[A]` works the same way. A case class can also derive its description with `derives Config`, and ZIO Config adds `ConfigProvider#autoLoad`. This code is Scala 3 only:

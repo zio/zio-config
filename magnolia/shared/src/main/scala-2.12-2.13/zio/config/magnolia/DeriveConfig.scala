@@ -252,6 +252,23 @@ object DeriveConfig {
   implicit def implicitMapDesc[A: DeriveConfig]: DeriveConfig[Map[String, A]] =
     DeriveConfig(Config.table(implicitly[DeriveConfig[A]].desc))
 
+  /**
+   * Reads a `Map[K, V]` like the `Map[String, A]` instance, and decodes each key with the `ConfigKeyDecoder` for `K`. A
+   * key that can't be decoded fails, such as `abc` for an `Int` key.
+   */
+  implicit def implicitMapDescWithKeyDecoder[K, V](implicit
+    evKey: ConfigKeyDecoder[K],
+    evValue: DeriveConfig[V]
+  ): DeriveConfig[Map[K, V]] =
+    DeriveConfig(Config.table(evValue.desc)).mapOrFail { stringMap =>
+      stringMap.foldLeft[Either[Config.Error, Map[K, V]]](Right(Map.empty)) { case (acc, (keyStr, value)) =>
+        for {
+          map <- acc
+          key <- evKey.decode(keyStr)
+        } yield map + (key -> value)
+      }
+    }
+
   /** The type class that Magnolia derives: `DeriveConfig`. */
   type Typeclass[T] = DeriveConfig[T]
 

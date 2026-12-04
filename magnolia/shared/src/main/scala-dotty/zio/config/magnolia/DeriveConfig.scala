@@ -309,6 +309,23 @@ object DeriveConfig {
   given mapDesc[A](using ev: DeriveConfig[A]): DeriveConfig[Map[String, A]] =
     DeriveConfig.from(table(ev.desc))
 
+  /**
+   * Reads a `Map[K, V]` like the `Map[String, A]` instance, and decodes each key with the `ConfigKeyDecoder` for `K`. A
+   * key that can't be decoded fails, such as `abc` for an `Int` key.
+   */
+  given mapDescWithKeyDecoder[K, V](using
+    evKey: ConfigKeyDecoder[K],
+    evValue: DeriveConfig[V]
+  ): DeriveConfig[Map[K, V]] =
+    DeriveConfig.from(table(evValue.desc)).mapOrFail { stringMap =>
+      stringMap.foldLeft[Either[Config.Error, Map[K, V]]](Right(Map.empty)) { case (acc, (keyStr, value)) =>
+        for {
+          map <- acc
+          key <- evKey.decode(keyStr)
+        } yield map + (key -> value)
+      }
+    }
+
   /** A change that derivation makes to a field name: a prefix, a postfix or a key case. */
   sealed trait KeyModifier
 
