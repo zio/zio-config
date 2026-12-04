@@ -590,8 +590,9 @@ lazy val docs = project
     // Integration modules, so the examples on the Integrations page compile with mdoc.
     // zioConfigZioAwsJVM is left out on purpose: it defines the same package and object
     // names as zioConfigAwsJVM, so the two cannot share one classpath.
+    // zioConfigScalazJVM is left out on purpose: scalaz has no Scala 2.12 build, so docs
+    // (which is cross-built for 2.12) would pull zio-config_2.13 into the 2.12 release pass.
     zioConfigCatsJVM,
-    zioConfigScalazJVM,
     zioConfigEnumeratumJVM,
     zioConfigPureconfigJVM
   )
