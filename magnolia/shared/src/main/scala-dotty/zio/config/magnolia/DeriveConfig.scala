@@ -309,6 +309,10 @@ object DeriveConfig {
   given mapDesc[A](using ev: DeriveConfig[A]): DeriveConfig[Map[String, A]] =
     DeriveConfig.from(table(ev.desc))
 
+  /**
+   * Reads a `Map[K, V]` like the `Map[String, A]` instance, and decodes each key with the `ConfigKeyDecoder` for `K`. A
+   * key that can't be decoded fails, such as `abc` for an `Int` key.
+   */
   given mapDescWithKeyDecoder[K, V](using
     evKey: ConfigKeyDecoder[K],
     evValue: DeriveConfig[V]

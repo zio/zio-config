@@ -282,9 +282,6 @@ case class EntryId(value: String)
 object EntryId {
   implicit val keyDecoder: ConfigKeyDecoder[EntryId] =
     (key: String) => Right(EntryId(key))
-
-  implicit val deriveConfig: DeriveConfig[EntryId] =
-    DeriveConfig[String].map(EntryId(_))
 }
 
 case class MyConfig(entries: Map[EntryId, String])

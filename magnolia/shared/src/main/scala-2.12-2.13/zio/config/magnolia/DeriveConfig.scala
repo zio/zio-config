@@ -252,6 +252,10 @@ object DeriveConfig {
   implicit def implicitMapDesc[A: DeriveConfig]: DeriveConfig[Map[String, A]] =
     DeriveConfig(Config.table(implicitly[DeriveConfig[A]].desc))
 
+  /**
+   * Reads a `Map[K, V]` like the `Map[String, A]` instance, and decodes each key with the `ConfigKeyDecoder` for `K`. A
+   * key that can't be decoded fails, such as `abc` for an `Int` key.
+   */
   implicit def implicitMapDescWithKeyDecoder[K, V](implicit
     evKey: ConfigKeyDecoder[K],
     evValue: DeriveConfig[V]
