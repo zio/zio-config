@@ -1,4 +1,6 @@
 import BuildHelper.*
+import zio.sbt.ZioSbtCiPlugin.{CacheDependencies, Checkout, Lint, SetupJava, SetupLibuv, SetupSBT}
+import zio.sbt.githubactions.{Condition, Job, Step, Strategy}
 
 welcomeMessage
 
@@ -27,26 +29,119 @@ inThisBuild(
   )
 )
 
-addCommandAlias("lint", "; ++2.13; scalafmtSbtCheck; scalafmtCheck; ++3.3; scalafmtCheck")
-addCommandAlias("fmt", "; ++2.13; scalafmtSbt; scalafmtAll; ++3.3; scalafmtAll")
+ThisBuild / ciEnabledBranches := Seq("series/4.x")
+
+// Preserves the exact test matrix the handwritten workflow ran: 3 JDKs x 3 Scala versions x 3
+// platforms, dispatching to the existing testJS/testJVM212/213/3x aliases. zio-sbt-ci's built-in
+// per-module Scala-version matrix has no platform axis, so it can't express this build's
+// JVM/JS/Native cross-project layout on its own.
+ThisBuild / ciTestJobs := Seq(
+  Job(
+    id = "test",
+    name = "Test",
+    jobTimeout = Some(30),
+    strategy = Some(
+      Strategy(
+        matrix = Map(
+          "java"     -> List("17", "21", "25"),
+          "scala"    -> List("2.12.x", "2.13.x", "3.x"),
+          "platform" -> List("JS", "JVM", "Native")
+        ),
+        failFast = false
+      )
+    ),
+    steps = Seq(
+      Checkout.value,
+      SetupJava("${{ matrix.java }}"),
+      SetupSBT,
+      CacheDependencies,
+      Step.SingleStep(
+        name = "Run JS tests",
+        condition = Some(Condition.Expression("matrix.platform == 'JS' && !startsWith(matrix.scala, '3.')")),
+        run = Some("sbt ++${{ matrix.scala }} testJS")
+      ),
+      Step.SingleStep(
+        name = "Run 2.12 JVM tests",
+        condition = Some(Condition.Expression("matrix.platform == 'JVM' && startsWith(matrix.scala, '2.12')")),
+        run = Some("sbt ++${{ matrix.scala }} testJVM212")
+      ),
+      Step.SingleStep(
+        name = "Run 2.13 JVM tests",
+        condition = Some(Condition.Expression("matrix.platform == 'JVM' && startsWith(matrix.scala, '2.13')")),
+        run = Some("sbt ++${{ matrix.scala }} testJVM213")
+      ),
+      Step.SingleStep(
+        name = "Run 3.x JVM tests",
+        condition = Some(Condition.Expression("matrix.platform == 'JVM' && startsWith(matrix.scala, '3.')")),
+        run = Some("sbt ++${{ matrix.scala }} testJVM3x")
+      )
+    )
+  )
+)
+
+// The plugin defaults to `+Test/compile` / `+publishLocal` (cross-building every module across
+// root's full crossScalaVersions in one sweep). That sweep force-compiles modules like examplesJVM
+// and zioConfigTypesafeMagnoliaTestsJVM under Scala 3 even though they're deliberately excluded
+// from scala3projects/testJVM3x (they use APIs, e.g. an extension method needing an import that
+// only resolves on 2.x, that aren't Scala-3 compatible yet). The per-module `test` job above
+// already exercises every supported module/version/platform combination via the curated
+// testJS/testJVM2xx/testJVM3x aliases, so `build` only needs a single-version smoke compile/publish.
+ThisBuild / ciCheckArtifactsCompilationSteps := Seq(
+  Step.SingleStep(
+    name = "Check all code compiles",
+    run = Some("sbt --no-colors Test/compile")
+  )
+)
+ThisBuild / ciCheckArtifactsBuildSteps       := Seq(
+  Step.SingleStep(
+    name = "Check artifacts build process",
+    run = Some("sbt --no-colors publishLocal")
+  )
+)
+
+// The old handwritten "lint" job also ran `sbt checkMimaAll` after formatting; append it here so
+// binary-compatibility checking isn't lost by switching to the plugin's generated lint job.
+ThisBuild / ciLintJobs := Seq(
+  Job(
+    id = "lint",
+    name = "Lint",
+    steps = Seq(Checkout.value, SetupLibuv, SetupJava(ciDefaultJavaVersion.value), SetupSBT, CacheDependencies) ++
+      ciCheckGithubWorkflowSteps.value ++
+      Seq(
+        Lint.value,
+        Step.SingleStep(name = "Check binary compatibility", run = Some("sbt --no-colors checkMimaAll"))
+      )
+  )
+)
+
+// The Scala versions come from the CI matrix (see BuildHelper.versions), so these aliases must
+// not hardcode them: a matrix bump would leave `++3.3` with nothing to select.
+addCommandAlias("lint", s"; ++$Scala213; scalafmtSbtCheck; scalafmtCheck; ++$ScalaDotty; scalafmtCheck")
+addCommandAlias("fmt", s"; ++$Scala213; scalafmtSbt; scalafmtAll; ++$ScalaDotty; scalafmtAll")
 addCommandAlias("fix", "; all compile:scalafix test:scalafix; all scalafmtSbt scalafmtAll")
-addCommandAlias("compileAll", "; ++2.12; root2-12/compile; ++2.13!; root2-13/compile; ++3.3!; root3/compile;")
-addCommandAlias("testAll", "; ++2.12; root2-12/test; ++2.13!; root2-13/test; ++3.3!; root3/test;")
+addCommandAlias(
+  "compileAll",
+  s"; ++$Scala212; root2-12/compile; ++$Scala213!; root2-13/compile; ++$ScalaDotty!; root3/compile;"
+)
+addCommandAlias(
+  "testAll",
+  s"; ++$Scala212; root2-12/test; ++$Scala213!; root2-13/test; ++$ScalaDotty!; root3/test;"
+)
 addCommandAlias(
   "testJS",
   ";zioConfigJS/test"
 )
 addCommandAlias(
   "testJVM212",
-  ";zioConfigJVM/test;zioConfigTypesafeJVM/test;zioConfigDerivationJVM/test;zioConfigYamlJVM/test;examplesJVM/test;zioConfigAwsJVM/test;zioConfigZioAwsJVM/test;zioConfigXmlJVM/test;zioConfigPureconfigJVM/test"
+  ";zioConfigJVM/test;zioConfigTypesafeJVM/test;zioConfigDerivationJVM/test;zioConfigYamlJVM/test;zioConfigTomlJVM/test;examplesJVM/test;zioConfigAwsJVM/test;zioConfigZioAwsJVM/test;zioConfigXmlJVM/test;zioConfigPureconfigJVM/test"
 )
 addCommandAlias(
   "testJVM213",
-  ";zioConfigJVM/test;zioConfigTypesafeJVM/test;zioConfigDerivationJVM/test;zioConfigYamlJVM/test;zioConfigRefinedJVM/test;zioConfigMagnoliaJVM/test;examplesJVM/test;zioConfigTypesafeMagnoliaTestsJVM/test;zioConfigAwsJVM/test;zioConfigZioAwsJVM/test;zioConfigXmlJVM/test;zioConfigPureconfigJVM/test"
+  ";zioConfigJVM/test;zioConfigTypesafeJVM/test;zioConfigDerivationJVM/test;zioConfigYamlJVM/test;zioConfigTomlJVM/test;zioConfigRefinedJVM/test;zioConfigMagnoliaJVM/test;examplesJVM/test;zioConfigTypesafeMagnoliaTestsJVM/test;zioConfigAwsJVM/test;zioConfigZioAwsJVM/test;zioConfigXmlJVM/test;zioConfigPureconfigJVM/test"
 )
 addCommandAlias(
   "testJVM3x",
-  ";zioConfigJVM/test;zioConfigTypesafeJVM/test;zioConfigDerivationJVM/test;zioConfigYamlJVM/test;zioConfigMagnoliaJVM/test;zioConfigAwsJVM/test;zioConfigZioAwsJVM/test;zioConfigXmlJVM/test;zioConfigPureconfigJVM/test"
+  ";zioConfigJVM/test;zioConfigTypesafeJVM/test;zioConfigDerivationJVM/test;zioConfigYamlJVM/test;zioConfigTomlJVM/test;zioConfigMagnoliaJVM/test;zioConfigAwsJVM/test;zioConfigZioAwsJVM/test;zioConfigXmlJVM/test;zioConfigPureconfigJVM/test"
 )
 addCommandAlias(
   "testJVM",
@@ -58,11 +153,16 @@ addCommandAlias(
   "all zioConfigJVM/mimaReportBinaryIssues zioConfigTypesafeJVM/mimaReportBinaryIssues zioConfigDerivationJVM/mimaReportBinaryIssues zioConfigYamlJVM/mimaReportBinaryIssues zioConfigMagnoliaJVM/mimaReportBinaryIssues zioConfigAwsJVM/mimaReportBinaryIssues zioConfigZioAwsJVM/mimaReportBinaryIssues zioConfigXmlJVM/mimaReportBinaryIssues"
 )
 
+addCommandAlias(
+  "checkMimaAll",
+  s"; ++$Scala212; checkMima; ++$Scala213; checkMima; ++$ScalaDotty; checkMima"
+)
+
 val awsVersion        = "1.12.797"
 val zioAwsVersion     = "7.28.29.19"
-val zioVersion        = "2.1.24"
+val zioVersion        = "2.1.26"
 val magnoliaVersion   = "0.17.0"
-val refinedVersion    = "0.11.3"
+val refinedVersion    = "0.11.4"
 val pureconfigVersion = "0.17.8"
 
 lazy val magnoliaDependencies =
@@ -91,6 +191,7 @@ lazy val scala212projects = Seq[ProjectReference](
   zioConfigTypesafeJVM,
   zioConfigDerivationJVM,
   zioConfigYamlJVM,
+  zioConfigTomlJVM,
   docs,
   zioConfigEnumeratumJVM,
   zioConfigCatsJVM,
@@ -119,6 +220,7 @@ lazy val scala3projects =
     zioConfigScalazJVM,
     zioConfigTypesafeJVM,
     zioConfigYamlJVM,
+    zioConfigTomlJVM,
     zioConfigXmlJVM,
     zioConfigPureconfigJVM,
     docs
@@ -129,6 +231,7 @@ lazy val root =
     .in(file("."))
     .settings(publish / skip := true)
     .aggregate(scala213projects *)
+    .enablePlugins(ZioSbtCiPlugin)
 
 lazy val `root2-12` =
   project
@@ -314,7 +417,7 @@ lazy val zioConfigTypesafe = crossProject(JVMPlatform)
   .settings(enableMimaSettings)
   .settings(
     libraryDependencies ++= Seq(
-      "com.typesafe" % "config"       % "1.4.5",
+      "com.typesafe" % "config"       % "1.4.10",
       "dev.zio"     %% "zio-test"     % zioVersion % Test,
       "dev.zio"     %% "zio-test-sbt" % zioVersion % Test
     ),
@@ -331,7 +434,7 @@ lazy val zioConfigYaml = crossProject(JVMPlatform)
   .settings(enableMimaSettings)
   .settings(
     libraryDependencies ++= Seq(
-      "org.snakeyaml" % "snakeyaml-engine" % "3.0.1",
+      "org.snakeyaml" % "snakeyaml-engine" % "3.2",
       "dev.zio"      %% "zio-test"         % zioVersion % Test,
       "dev.zio"      %% "zio-test-sbt"     % zioVersion % Test
     ),
@@ -341,6 +444,23 @@ lazy val zioConfigYaml = crossProject(JVMPlatform)
 
 lazy val zioConfigYamlJVM = zioConfigYaml.jvm
 
+lazy val zioConfigToml = crossProject(JVMPlatform)
+  .in(file("toml"))
+  .settings(stdSettings("zio-config-toml"))
+  .settings(crossProjectSettings)
+  // MiMa after the first published release of zio-config-toml
+  .settings(
+    libraryDependencies ++= Seq(
+      "org.tomlj" % "tomlj"        % "2.2.0",
+      "dev.zio"  %% "zio-test"     % zioVersion % Test,
+      "dev.zio"  %% "zio-test-sbt" % zioVersion % Test
+    ),
+    testFrameworks := Seq(new TestFramework("zio.test.sbt.ZTestFramework"))
+  )
+  .dependsOn(zioConfig % "compile->compile;test->test")
+
+lazy val zioConfigTomlJVM = zioConfigToml.jvm
+
 lazy val zioConfigXml = crossProject(JVMPlatform)
   .in(file("xml"))
   .settings(stdSettings("zio-config-xml"))
@@ -348,7 +468,7 @@ lazy val zioConfigXml = crossProject(JVMPlatform)
   .settings(enableMimaSettings)
   .settings(
     libraryDependencies ++= Seq(
-      "dev.zio" %% "zio-parser"   % "0.1.11",
+      "dev.zio" %% "zio-parser"   % "0.1.13",
       "dev.zio" %% "zio-test"     % zioVersion % Test,
       "dev.zio" %% "zio-test-sbt" % zioVersion % Test
     ),
@@ -365,7 +485,7 @@ lazy val zioConfigScalaz = crossProject(JSPlatform, JVMPlatform, NativePlatform)
   .settings(
     crossScalaVersions --= Seq(Scala212),
     libraryDependencies ++= Seq(
-      "org.scalaz" %% "scalaz-core"  % "7.4.0-M15",
+      "org.scalaz" %% "scalaz-core"  % "7.4.0-M17",
       "dev.zio"    %% "zio-test"     % zioVersion % Test,
       "dev.zio"    %% "zio-test-sbt" % zioVersion % Test
     ),
@@ -397,7 +517,7 @@ lazy val zioConfigEnumeratum = crossProject(JSPlatform, JVMPlatform, NativePlatf
   .settings(crossProjectSettings)
   .settings(
     libraryDependencies ++= Seq(
-      "com.beachape" %% "enumeratum"   % "1.9.4",
+      "com.beachape" %% "enumeratum"   % "1.9.9",
       "dev.zio"      %% "zio-test"     % zioVersion % Test,
       "dev.zio"      %% "zio-test-sbt" % zioVersion % Test
     ),
@@ -414,7 +534,7 @@ lazy val zioConfigTypesafeMagnoliaTests    = crossProject(JVMPlatform)
   .settings(
     publish / skip := true,
     libraryDependencies ++= Seq(
-      "com.typesafe" % "config"       % "1.4.5",
+      "com.typesafe" % "config"       % "1.4.10",
       "dev.zio"     %% "zio-test"     % zioVersion % Test,
       "dev.zio"     %% "zio-test-sbt" % zioVersion % Test
     ),
@@ -433,6 +553,17 @@ lazy val docs = project
     refinedDependencies,
     crossScalaVersions                         := (zioConfigJVM / crossScalaVersions).value,
     projectName                                := "ZIO Config",
+    readmeBanner                               := {
+      val logoBase = "https://raw.githubusercontent.com/zio/zio-config/series/4.x/brand"
+      // <picture> lets GitHub swap the lockup per theme: the light logo's near-black ink would be
+      // invisible on GitHub's dark canvas without the dark variant.
+      s"""|
+          |<picture>
+          |  <source media="(prefers-color-scheme: dark)" srcset="$logoBase/logo-dark.svg">
+          |  <img alt="ZIO Config" src="$logoBase/logo-light.svg" width="520">
+          |</picture>
+          |""".stripMargin
+    },
     mainModuleName                             := (zioConfigJVM / moduleName).value,
     projectStage                               := ProjectStage.ProductionReady,
     ScalaUnidoc / unidoc / unidocProjectFilter :=
@@ -452,7 +583,18 @@ lazy val docs = project
     zioConfigDerivationJVM,
     zioConfigYamlJVM,
     zioConfigRefinedJVM,
-    zioConfigMagnoliaJVM
+    zioConfigMagnoliaJVM,
+    zioConfigTomlJVM,
+    zioConfigXmlJVM,
+    zioConfigAwsJVM,
+    // Integration modules, so the examples on the Integrations page compile with mdoc.
+    // zioConfigZioAwsJVM is left out on purpose: it defines the same package and object
+    // names as zioConfigAwsJVM, so the two cannot share one classpath.
+    // zioConfigScalazJVM is left out on purpose: scalaz has no Scala 2.12 build, so docs
+    // (which is cross-built for 2.12) would pull zio-config_2.13 into the 2.12 release pass.
+    zioConfigCatsJVM,
+    zioConfigEnumeratumJVM,
+    zioConfigPureconfigJVM
   )
   .enablePlugins(WebsitePlugin)
 
