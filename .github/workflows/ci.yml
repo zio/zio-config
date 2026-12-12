@@ -54,6 +54,8 @@ jobs:
       run: sbt --no-colors docs/clean; sbt --no-colors docs/buildWebsite
     - name: Check docs build on a fresh ZIO website
       run: sbt --no-colors docs/checkDocsOnFreshWebsite
+    - name: Check README generation
+      run: sbt --no-colors docs/generateReadme
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -135,7 +137,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    if: ${{ (github.repository == 'zio/zio-config') && ((github.event_name == 'release') && (github.event.action == 'published')) }}
+    if: ${{ (github.event_name == 'release') && (github.event.action == 'published') }}
     steps:
     - name: Git Checkout
       uses: actions/checkout@v7.0.1
@@ -209,7 +211,7 @@ jobs:
     continue-on-error: false
     needs:
     - ci
-    if: ${{ (github.repository == 'zio/zio-config') && (((((github.event_name == 'release') && (github.event.action == 'published')) || (github.event_name == 'workflow_dispatch')) || ((github.event_name == 'push') && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))) && (github.event.inputs.docs-only != 'true')) }}
+    if: ${{ ((((github.event_name == 'release') && (github.event.action == 'published')) || (github.event_name == 'workflow_dispatch')) || ((github.event_name == 'push') && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))) && (github.event.inputs.docs-only != 'true') }}
     steps:
     - name: Git Checkout
       uses: actions/checkout@v7.0.1
@@ -238,7 +240,7 @@ jobs:
     continue-on-error: false
     needs:
     - release
-    if: ${{ (github.repository == 'zio/zio-config') && (((!cancelled()) && (((github.event_name == 'release') && (github.event.action == 'published')) || (github.event_name == 'workflow_dispatch'))) && ((needs.release.result == 'success') || ((github.event_name == 'workflow_dispatch') && (github.event.inputs.docs-only == 'true')))) }}
+    if: ${{ ((!cancelled()) && (((github.event_name == 'release') && (github.event.action == 'published')) || (github.event_name == 'workflow_dispatch'))) && ((needs.release.result == 'success') || ((github.event_name == 'workflow_dispatch') && (github.event.inputs.docs-only == 'true'))) }}
     steps:
     - name: Git Checkout
       uses: actions/checkout@v7.0.1
@@ -255,7 +257,7 @@ jobs:
     - name: Cache Dependencies
       uses: coursier/cache-action@v9.0.1
     - name: Setup NodeJs
-      uses: actions/setup-node@v7.1.0
+      uses: actions/setup-node@v7.2.0
       with:
         node-version: 24.22.1
         registry-url: https://registry.npmjs.org
@@ -267,7 +269,7 @@ jobs:
     continue-on-error: false
     needs:
     - release-docs
-    if: ${{ (github.repository == 'zio/zio-config') && (((!cancelled()) && (((github.event_name == 'release') && (github.event.action == 'published')) || (github.event_name == 'workflow_dispatch'))) && (needs.release-docs.result == 'success')) }}
+    if: ${{ ((!cancelled()) && (((github.event_name == 'release') && (github.event.action == 'published')) || (github.event_name == 'workflow_dispatch'))) && (needs.release-docs.result == 'success') }}
     steps:
     - name: Git Checkout
       uses: actions/checkout@v7.0.1
